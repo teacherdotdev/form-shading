@@ -15,15 +15,16 @@ const CAPTION = 30;
 export const TOOLBAR_SPACE = 80;
 /** Space above the single Value scale, for its "Value scale" caption. */
 const SCALE_TOP = 26;
-/** With the controls hidden, a little paper kept above and below the drawing. */
-const BARE_EDGE = 12;
 
 export function layoutPanels(
   width: number,
   height: number,
   compare: boolean,
   technique: Technique,
-  /** Hide controls: no toolbar or Value scale, so the drawing fills it all. */
+  /**
+   * Hide controls: no toolbar or Value scale. Each view is then the room the
+   * drawing is centred in (see hideControls.ts), not where it is framed.
+   */
   bare = false,
 ): LaidOutPanel[] {
   const usable = height - (bare ? 0 : TOOLBAR_SPACE);
@@ -33,7 +34,7 @@ export function layoutPanels(
       {
         technique,
         cell: { x: 0, y: 0, width, height },
-        view: { x: 0, y: BARE_EDGE, width, height: height - 2 * BARE_EDGE },
+        view: { x: 0, y: 0, width, height },
         scale: null,
       },
     ];
@@ -72,7 +73,12 @@ export function layoutPanels(
     return {
       technique: t,
       cell: { x: cx, y: cy, width: cw, height: ch },
-      view: { x: cx, y: cy + top, width: cw, height: ch - top - gap },
+      view: {
+        x: cx,
+        y: cy + top,
+        width: cw,
+        height: ch - top - (bare ? 0 : gap),
+      },
       scale: bare
         ? null
         : {

@@ -20,9 +20,18 @@
   } from "$lib/domain/settings";
   import { ZONE_NAMES, zoneReport, type Zone } from "$lib/domain/zones";
   import { buildFormCentre } from "$lib/ui/formCentre";
+  import { formAndShadow } from "$lib/ui/framing";
+  import {
+    boxAround,
+    centreView,
+    easeOut,
+    FADE_MS as CHROME_FADE_MS,
+    lerpRect,
+    PAN_MS,
+  } from "$lib/ui/hideControls";
   import { placeLabels, type Side } from "$lib/ui/labels";
   import { layoutPanels, type LaidOutPanel } from "$lib/ui/layout";
-  import { Stage } from "$lib/render/stage";
+  import { Stage, type Rect } from "$lib/render/stage";
   import { settings } from "$lib/state/settings.svelte";
   import {
     hideLightPaths,
@@ -41,7 +50,7 @@
   let cameraTick = $state(0);
   let failed = $state(false);
 
-  const panels = $derived(
+  const layout = $derived(
     layoutPanels(
       width,
       height,
@@ -50,6 +59,107 @@
       view.controlsHidden,
     ),
   );
+
+  // --- Hide controls ----------------------------------------------------------
+
+  // The view is kept as the student set it up: each panel's view keeps the
+  // size it had (so the camera, and the form's size on screen, stay the
+  // same) and is slid to put the drawing in the middle of the bigger canvas.
+
+  type Size = { width: number; height: number };
+  /** Each view's size when the controls were hidden, and its Value scale. */
+  let kept: { size: Size; scale: Rect | null }[] = [];
+  /**
+   * How much wider the canvas grew: the controls laid over it (the toolbar,
+   * the notes) stay where they were as they fade, not jumping to the middle.
+   */
+  let grown = $state(0);
+  let widthBefore = 0;
+  $effect(() => {
+    if (view.controlsHidden) grown = Math.max(0, width - widthBefore);
+    else grown = 0;
+  });
+  /** The slide (and fade) under way, from where each panel was. */
+  let move: { from: LaidOutPanel[]; start: number; hiding: boolean } | null =
+    $state(null);
+  let now = $state(0);
+  let moveFrame = 0;
+
+  /** Where the form and its Cast shadow sit within a view this size. */
+  function drawingBox(s: Stage, size: Size) {
+    const at = { x: 0, y: 0, ...size };
+    return boxAround(
+      formAndShadow(settings.form, settings.light).map((p) => s.project(p, at)),
+    );
+  }
+
+  /** The panels with the controls hidden, once the slide is done. */
+  const centred = $derived.by((): LaidOutPanel[] => {
+    if (!stage || !view.controlsHidden) return [];
+    const s = stage;
+    return layout.map((p, i) => {
+      const size = kept[i]?.size ?? p.view;
+      return {
+        ...p,
+        view: centreView(size, drawingBox(s, size), p.view),
+        scale: kept[i]?.scale ?? null,
+      };
+    });
+  });
+
+  /** What is drawn: where the panels are now, part way through any slide. */
+  const panels = $derived.by((): LaidOutPanel[] => {
+    const to = view.controlsHidden ? centred : layout;
+    if (!move) return to;
+    const k = easeOut((now - move.start) / PAN_MS);
+    const from = move.from;
+    const hiding = move.hiding;
+    return to.map((p, i) =>
+      from[i]
+        ? {
+            ...p,
+            view: lerpRect(from[i].view, p.view, k),
+            // The cell slides too (Compare view's captions ride along), and
+            // still holds the view at every step.
+            cell: lerpRect(from[i].cell, p.cell, k),
+            // The Value scale fades where it was.
+            scale: hiding ? from[i].scale : p.scale,
+          }
+        : p,
+    );
+  });
+
+  /** How visible the controls drawn on the canvas are, as they fade. */
+  const chrome = $derived.by(() => {
+    if (!move) return view.controlsHidden ? 0 : 1;
+    const t = Math.min(1, Math.max(0, (now - move.start) / CHROME_FADE_MS));
+    return move.hiding ? 1 - t : t;
+  });
+
+  function setControlsHidden(hidden: boolean) {
+    if (hidden === view.controlsHidden) return;
+    const from = panels;
+    widthBefore = width;
+    if (hidden)
+      kept = from.map((p) => ({
+        size: { width: p.view.width, height: p.view.height },
+        scale: p.scale,
+      }));
+    cancelAnimationFrame(moveFrame);
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    now = performance.now();
+    move = reduce || !from.length ? null : { from, start: now, hiding: hidden };
+    view.controlsHidden = hidden;
+    if (move) moveFrame = requestAnimationFrame(stepMove);
+  }
+
+  function stepMove(t: number) {
+    now = Math.max(now, t);
+    if (!move || now - move.start >= Math.max(PAN_MS, CHROME_FADE_MS)) {
+      move = null;
+      moveFrame = 0;
+    } else moveFrame = requestAnimationFrame(stepMove);
+  }
 
   onMount(() => {
     try {
@@ -69,6 +179,7 @@
     return () => {
       // Leaving the drawing (for About or Privacy) brings the controls back.
       view.controlsHidden = false;
+      cancelAnimationFrame(moveFrame);
       clearTimeout(thumbs);
       ro.disconnect();
       stage?.dispose();
@@ -85,15 +196,7 @@
     // Read every setting so any change redraws.
     const snapshot = $state.snapshot(settings);
     stage.resize(width, height);
-    const paths = lightPathsShown();
-    stage.render(
-      snapshot,
-      panels,
-      view.controlsHidden
-        ? { around: false, height: false, distance: false }
-        : paths,
-      view.controlsHidden,
-    );
+    stage.render(snapshot, panels, lightPathsShown(), chrome);
   });
 
   /**
@@ -138,7 +241,7 @@
 
   const bulbs = $derived.by(() => {
     void cameraTick;
-    if (!stage || view.controlsHidden) return [];
+    if (!stage || (view.controlsHidden && !move)) return [];
     const lp = lightPosition(settings.light);
     const hidden = stage.hiddenByForm(lp);
     return panels.map((p) => {
@@ -451,7 +554,7 @@
     </div>
   {/if}
 
-  {#each panels as panel (panel.technique + panel.cell.x + panel.cell.y)}
+  {#each panels as panel (panel.technique)}
     {#if settings.compare}
       <p
         class="pointer-events-none absolute text-center text-base font-semibold"
@@ -464,18 +567,21 @@
     {/if}
     {#if panel.scale}
       <span
-        class="pointer-events-none absolute -translate-y-1/2 pr-2 text-right text-xs text-ink-soft"
+        class="chrome-fade pointer-events-none absolute -translate-y-1/2 pr-2 text-right text-xs text-ink-soft"
+        class:chrome-off={view.controlsHidden}
         style:right="{width - panel.scale.x}px"
         style:top="{panel.scale.y + panel.scale.height / 2}px">Light</span
       >
       <span
-        class="pointer-events-none absolute -translate-y-1/2 pl-2 text-xs text-ink-soft"
+        class="chrome-fade pointer-events-none absolute -translate-y-1/2 pl-2 text-xs text-ink-soft"
+        class:chrome-off={view.controlsHidden}
         style:left="{panel.scale.x + panel.scale.width}px"
         style:top="{panel.scale.y + panel.scale.height / 2}px">Dark</span
       >
       {#if !settings.compare}
         <span
-          class="pointer-events-none absolute -translate-x-1/2 text-[11px] tracking-wide text-ink-soft uppercase"
+          class="chrome-fade pointer-events-none absolute -translate-x-1/2 text-[11px] tracking-wide text-ink-soft uppercase"
+          class:chrome-off={view.controlsHidden}
           style:left="{panel.scale.x + panel.scale.width / 2}px"
           style:top="{panel.scale.y - 16}px">Value scale</span
         >
@@ -483,9 +589,11 @@
     {/if}
   {/each}
 
-  {#if missingNotes.length && !view.controlsHidden}
+  {#if missingNotes.length}
     <ul
-      class="pointer-events-none absolute right-3 max-w-56 space-y-0.5 text-right text-xs text-ink-soft"
+      style:right="{12 + grown}px"
+      class="chrome-fade pointer-events-none absolute max-w-56 space-y-0.5 text-right text-xs text-ink-soft"
+      class:chrome-off={view.controlsHidden}
       style:top="{(panels[0]?.view.y ?? 0) + 4}px"
       aria-label="Light zones not shown"
     >
@@ -494,94 +602,108 @@
       {/each}
     </ul>
   {/if}
-  {#if labels.length && !view.controlsHidden}
-    <svg
-      class="pointer-events-none absolute inset-0 h-full w-full"
-      aria-hidden="true"
-    >
-      {#each labels as l (l.zone)}
-        <g opacity={l.opacity} data-zone={l.zone}>
-          <line
-            x1={l.at.x}
-            y1={l.at.y}
-            x2={l.tag.x}
-            y2={l.tag.y}
-            stroke="#c2410c"
-            stroke-width="1.5"
-          />
-          <circle cx={l.at.x} cy={l.at.y} r="4" fill="#c2410c" />
-        </g>
-      {/each}
-    </svg>
-    <ul class="pointer-events-none absolute inset-0" aria-label="Light labels">
-      {#each labels as l (l.zone)}
-        <li
-          class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-flag bg-panel px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap text-flag shadow-sm"
-          style:left="{l.tag.x}px"
-          style:top="{l.tag.y}px"
-          style:opacity={l.opacity}
-          data-zone={l.zone}
-          aria-hidden={l.opacity < 0.5 ? "true" : undefined}
-        >
-          {ZONE_NAMES[l.zone]}
-        </li>
-      {/each}
-    </ul>
-  {/if}
-
-  {#each bulbs as b (b.panel.technique + b.panel.cell.x)}
-    {#if !b.behind}
-      <button
-        type="button"
-        class="absolute grid size-9 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none place-items-center rounded-full active:cursor-grabbing"
-        class:opacity-45={b.hidden}
-        style:left="{b.x}px"
-        style:top="{b.y}px"
-        aria-label={bulbLabel}
-        onpointerdown={(e) => onBulbDown(e, b.panel)}
-        onpointermove={onBulbMove}
-        onpointerup={onBulbUp}
-        onpointercancel={onBulbUp}
-        onkeydown={onBulbKey}
-        onfocus={onBulbFocus}
-        onblur={() => hideLightPaths("bulb-focus")}
+  <div
+    class="chrome-fade pointer-events-none absolute inset-0"
+    class:chrome-off={view.controlsHidden}
+  >
+    {#if labels.length}
+      <svg
+        class="pointer-events-none absolute inset-0 h-full w-full"
+        aria-hidden="true"
       >
-        {#if b.outside}
-          <svg
-            viewBox="0 0 36 36"
-            class="absolute size-9"
-            style:transform="rotate({b.angle}deg)"
-            aria-hidden="true"
+        {#each labels as l (l.zone)}
+          <g opacity={l.opacity} data-zone={l.zone}>
+            <line
+              x1={l.at.x}
+              y1={l.at.y}
+              x2={l.tag.x}
+              y2={l.tag.y}
+              stroke="#c2410c"
+              stroke-width="1.5"
+            />
+            <circle cx={l.at.x} cy={l.at.y} r="4" fill="#c2410c" />
+          </g>
+        {/each}
+      </svg>
+      <ul
+        class="pointer-events-none absolute inset-0"
+        aria-label="Light labels"
+      >
+        {#each labels as l (l.zone)}
+          <li
+            class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-flag bg-panel px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap text-flag shadow-sm"
+            style:left="{l.tag.x}px"
+            style:top="{l.tag.y}px"
+            style:opacity={l.opacity}
+            data-zone={l.zone}
+            aria-hidden={l.opacity < 0.5 ? "true" : undefined}
           >
-            <path d="M31 18l-6-5v10z" fill="#854d0e" />
-          </svg>
-        {/if}
-        <svg viewBox="0 0 36 36" class="size-9" aria-hidden="true">
-          <circle cx="18" cy="18" r="16" fill="#fde68a" opacity="0.55" />
-          <path
-            d="M18 7a7.5 7.5 0 0 0-4.6 13.4c.9.7 1.4 1.6 1.4 2.6V24h6.4v-1c0-1 .5-1.9 1.4-2.6A7.5 7.5 0 0 0 18 7Z"
-            fill="#facc15"
-            stroke="#854d0e"
-            stroke-width="1.5"
-          />
-          <path
-            d="M15 26.5h6M15.8 29h4.4"
-            stroke="#854d0e"
-            stroke-width="1.6"
-            stroke-linecap="round"
-          />
-        </svg>
-      </button>
+            {ZONE_NAMES[l.zone]}
+          </li>
+        {/each}
+      </ul>
     {/if}
-  {/each}
+  </div>
 
-  {#if !view.controlsHidden}
-    <div
-      class="@container pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2 lg:px-16"
-    >
-      <CanvasToolbar />
-    </div>
-  {/if}
+  <div
+    class="chrome-fade pointer-events-none absolute inset-0"
+    class:chrome-off={view.controlsHidden}
+  >
+    {#each bulbs as b (b.panel.technique + b.panel.cell.x)}
+      {#if !b.behind}
+        <button
+          type="button"
+          class="pointer-events-auto absolute grid size-9 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none place-items-center rounded-full active:cursor-grabbing"
+          class:opacity-45={b.hidden}
+          style:left="{b.x}px"
+          style:top="{b.y}px"
+          aria-label={bulbLabel}
+          onpointerdown={(e) => onBulbDown(e, b.panel)}
+          onpointermove={onBulbMove}
+          onpointerup={onBulbUp}
+          onpointercancel={onBulbUp}
+          onkeydown={onBulbKey}
+          onfocus={onBulbFocus}
+          onblur={() => hideLightPaths("bulb-focus")}
+        >
+          {#if b.outside}
+            <svg
+              viewBox="0 0 36 36"
+              class="absolute size-9"
+              style:transform="rotate({b.angle}deg)"
+              aria-hidden="true"
+            >
+              <path d="M31 18l-6-5v10z" fill="#854d0e" />
+            </svg>
+          {/if}
+          <svg viewBox="0 0 36 36" class="size-9" aria-hidden="true">
+            <circle cx="18" cy="18" r="16" fill="#fde68a" opacity="0.55" />
+            <path
+              d="M18 7a7.5 7.5 0 0 0-4.6 13.4c.9.7 1.4 1.6 1.4 2.6V24h6.4v-1c0-1 .5-1.9 1.4-2.6A7.5 7.5 0 0 0 18 7Z"
+              fill="#facc15"
+              stroke="#854d0e"
+              stroke-width="1.5"
+            />
+            <path
+              d="M15 26.5h6M15.8 29h4.4"
+              stroke="#854d0e"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      {/if}
+    {/each}
+  </div>
+
+  <div
+    class="chrome-fade @container pointer-events-none absolute bottom-3 left-0 flex justify-center px-2 lg:px-16"
+    style:right="{grown}px"
+    class:chrome-off={view.controlsHidden}
+    inert={view.controlsHidden}
+  >
+    <CanvasToolbar />
+  </div>
 
   <button
     type="button"
@@ -591,7 +713,7 @@
     title={view.controlsHidden
       ? "Show controls (Esc)"
       : "Hide controls: show only the drawing"}
-    onclick={() => (view.controlsHidden = !view.controlsHidden)}
+    onclick={() => setControlsHidden(!view.controlsHidden)}
   >
     <svg
       viewBox="0 0 24 24"
@@ -625,6 +747,6 @@
       view.controlsHidden &&
       !document.querySelector("dialog[open]")
     )
-      view.controlsHidden = false;
+      setControlsHidden(false);
   }}
 />

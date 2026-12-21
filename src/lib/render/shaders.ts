@@ -521,6 +521,8 @@ ${LIGHTING}
 ${GUIDES}
 ${DRAWN_GUIDES}
 uniform float uSwatch;
+/** The Value scale's visibility, as it fades for Hide controls. */
+uniform float uChrome;
 uniform float uContactSize;
 
 // The Occlusion shadow on the form (formOcclusion in $lib/domain/tone):
@@ -554,7 +556,7 @@ void main() {
     if (cx < 0.06 || cx > 0.94) { gl_FragColor = vec4(paper, 1.0); return; }
     tone = STEPS[int(i)];
     float ink = techniqueInk(tone, frag, d1, d2, d3);
-    gl_FragColor = vec4(mix(paper, inkColour(), ink), 1.0);
+    gl_FragColor = vec4(mix(paper, inkColour(), ink * uChrome), 1.0);
     return;
   }
 

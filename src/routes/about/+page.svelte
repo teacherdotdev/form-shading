@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { asset } from "$app/paths";
+  import logo from "$lib/assets/edtechathon-logo.svg";
   import DocPage from "$lib/components/DocPage.svelte";
   import { APP_NAME, SUPPORT_EMAIL } from "$lib/site";
 
@@ -17,7 +17,7 @@
 >
   <section class={card}>
     <div class="mb-3 flex items-center gap-3">
-      <img src={asset("/edtechathon-logo.svg")} alt="" class="size-10" />
+      <img src={logo} alt="" class="size-10" />
       <h2 class="text-xl font-bold">From the EdTech-a-thon</h2>
     </div>
     <p class="leading-relaxed text-ink-soft">

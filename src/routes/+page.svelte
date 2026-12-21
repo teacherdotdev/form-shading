@@ -30,12 +30,10 @@
     <p class="hidden text-sm text-ink-soft sm:block">
       Move the light and watch where the shadows fall.
     </p>
-    {#if !view.controlsHidden}
-      <HelpButton placement="header" />
-    {/if}
+    <HelpButton placement="header" hidden={view.controlsHidden} />
   </header>
 
-  <main class="flex min-h-0 flex-1 flex-col lg:flex-row">
+  <main class="relative flex min-h-0 flex-1 flex-col lg:flex-row">
     <div
       class={view.controlsHidden
         ? "min-h-[340px] flex-1 lg:min-h-0"
@@ -43,10 +41,16 @@
     >
       <DrawingStage />
     </div>
+    <!-- With the controls hidden the panel is laid over the drawing as it
+         fades, so the drawing has its full width from the start. -->
     <aside
-      class="border-t border-rule bg-panel px-5 py-4 lg:flex lg:w-88 lg:flex-col lg:overflow-y-auto lg:border-t-0 lg:border-l"
+      class={[
+        "chrome-fade border-t border-rule bg-panel px-5 py-4 lg:flex lg:w-88 lg:flex-col lg:overflow-y-auto lg:border-t-0 lg:border-l",
+        view.controlsHidden &&
+          "chrome-off absolute inset-x-0 bottom-0 max-h-full overflow-hidden lg:inset-y-0 lg:right-0 lg:left-auto lg:max-h-none",
+      ]}
       aria-label="Drawing settings"
-      hidden={view.controlsHidden}
+      inert={view.controlsHidden}
     >
       <ControlPanel />
     </aside>

@@ -70,3 +70,25 @@ a {
   outline: 3px solid var(--color-flag);
   outline-offset: 2px;
 }
+
+/* Hide controls: the controls fade out (then drop out of reach, and out of
+   the accessibility tree) and fade back in. UI chrome, not data, so it eases. */
+.chrome-fade {
+  transition:
+    opacity 200ms linear,
+    visibility 0s linear 0s;
+}
+.chrome-off {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 200ms linear,
+    visibility 0s linear 200ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chrome-fade,
+  .chrome-off {
+    transition: none;
+  }
+}

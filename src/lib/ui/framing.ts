@@ -175,10 +175,8 @@ export function projectInView(
   };
 }
 
-// --- With the controls hidden ----------------------------------------------
+// --- The drawing: the form and its Cast shadow ----------------------------------------------
 
-/** Clear space around the form and its shadow, as a share of the view. */
-const BARE_MARGIN = 0.08;
 /**
  * How far past the form's edge the Cast shadow is kept in frame. A low Light
  * throws it much further, but it is faint by then (CAST_SHADOW_FADE).
@@ -245,72 +243,4 @@ export function formAndShadow(form: Form, light: Light): Vec3[] {
     out.push([x, 0, z]);
   }
   return out;
-}
-
-/**
- * Hide controls: the fixed view's direction, framed tightly on the form and
- * its Cast shadow (no room kept for the Light, whose bulb and paths are
- * hidden), centred on them with a comfortable margin.
- */
-export function frameForm(
-  view: { width: number; height: number },
-  form: Form,
-  light: Light,
-): Framing {
-  const pts = formAndShadow(form, light);
-  const t = Math.tan((CAMERA_FOV / 2) * DEG);
-  const aspect = view.width / Math.max(1, view.height);
-  const limit = 1 - 2 * BARE_MARGIN;
-  const eyeFor = (target: Vec3, d: number): Vec3 => [
-    target[0] + BASIS.z[0] * d,
-    target[1] + BASIS.z[1] * d,
-    target[2] + BASIS.z[2] * d,
-  ];
-  const extent = (target: Vec3, d: number) => {
-    const eye = eyeFor(target, d);
-    let x0 = Infinity;
-    let x1 = -Infinity;
-    let y0 = Infinity;
-    let y1 = -Infinity;
-    for (const p of pts) {
-      const [x, y] = ndc(p, eye, t, aspect);
-      x0 = Math.min(x0, x);
-      x1 = Math.max(x1, x);
-      y0 = Math.min(y0, y);
-      y1 = Math.max(y1, y);
-    }
-    return { x0, x1, y0, y1 };
-  };
-  const fits = (target: Vec3, d: number) => {
-    const e = extent(target, d);
-    return e.x0 >= -limit && e.x1 <= limit && e.y0 >= -limit && e.y1 <= limit;
-  };
-  // Start aimed at the middle of the points, then twice: back off just far
-  // enough, and re-centre on what's seen.
-  const target: Vec3 = [0, 0, 0];
-  for (const p of pts)
-    for (let i = 0; i < 3; i++) target[i] += p[i] / pts.length;
-  let d = 10;
-  for (let pass = 0; pass < 3; pass++) {
-    let lo = 0.5;
-    let hi = 300;
-    for (let i = 0; i < 30; i++) {
-      const mid = (lo + hi) / 2;
-      if (fits(target, mid)) hi = mid;
-      else lo = mid;
-    }
-    d = hi;
-    const e = extent(target, d);
-    const cx = ((e.x0 + e.x1) / 2) * d * t * aspect;
-    const cy = ((e.y0 + e.y1) / 2) * d * t;
-    for (let i = 0; i < 3; i++) target[i] += BASIS.x[i] * cx + BASIS.y[i] * cy;
-  }
-  let lo = 0.5;
-  let hi = 300;
-  for (let i = 0; i < 30; i++) {
-    const mid = (lo + hi) / 2;
-    if (fits(target, mid)) hi = mid;
-    else lo = mid;
-  }
-  return { target, position: eyeFor(target, hi) };
 }

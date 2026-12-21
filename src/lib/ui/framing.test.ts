@@ -8,7 +8,6 @@ import {
   PATH_OVERSHOOT,
   projectInView,
   formAndShadow,
-  frameForm,
 } from "./framing";
 
 // Canvas sizes: a Chromebook (1366×768 and 1280×720 screens, less the side
@@ -86,12 +85,14 @@ describe("the framing", () => {
   });
 });
 
-describe("the framing with the controls hidden", () => {
-  const view = { width: 1366, height: 696 };
+describe("the drawing kept in view with the controls hidden", () => {
+  // Hide controls keeps the framing, so the form and its Cast shadow must
+  // already fit inside the view, to fit the bigger canvas once centred.
+  const view = { width: 1014, height: 564 };
   for (const form of FORMS)
     for (const [name, light] of Object.entries(LIGHT_PRESET_VALUES))
-      it(`keeps the ${form} and its Cast shadow in view, much bigger (${name})`, () => {
-        const f = frameForm(view, form, light);
+      it(`fits the ${form} and its Cast shadow in the view (${name})`, () => {
+        const f = frameView(view, light.distance);
         for (const p of formAndShadow(form, light)) {
           const at = projectInView(p, view, f);
           expect(at.x).toBeGreaterThanOrEqual(0);
@@ -99,15 +100,11 @@ describe("the framing with the controls hidden", () => {
           expect(at.y).toBeGreaterThanOrEqual(0);
           expect(at.y).toBeLessThanOrEqual(view.height);
         }
-        const size = (g: typeof f) =>
-          projectInView([0, 0, 0], view, g).y -
-          projectInView([0, 1.7, 0], view, g).y;
-        expect(size(f)).toBeGreaterThan(size(frameView(view, 6)) * 1.8);
       });
 
   it("keeps a low Light's long shadow in view", () => {
     const light = { around: 90, height: 0, distance: 12, brightness: 80 };
-    const f = frameForm(view, "cylinder", light);
+    const f = frameView(view, light.distance);
     for (const p of formAndShadow("cylinder", light)) {
       const at = projectInView(p, view, f);
       expect(at.x).toBeGreaterThanOrEqual(0);

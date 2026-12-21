@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { asset, resolve } from "$app/paths";
+  import { pageLink } from "$lib/link";
+  import logo from "$lib/assets/edtechathon-logo.svg";
 
   const link =
     "text-[13px] text-ink-soft no-underline hover:text-accent hover:underline underline-offset-4";
@@ -12,9 +13,11 @@
     rel="noopener noreferrer"
     class="inline-flex items-center gap-2 {link}"
   >
-    <img src={asset("/edtechathon-logo.svg")} alt="" width="24" height="24" />
+    <img src={logo} alt="" width="24" height="24" />
     Built by teacher.dev
   </a>
-  <a href={resolve("/about")} class={link}>about</a>
-  <a href={resolve("/privacy")} class={link}>privacy</a>
+  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- pageLink() wraps resolve() -->
+  <a href={pageLink("/about")} class={link}>about</a>
+  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- pageLink() wraps resolve() -->
+  <a href={pageLink("/privacy")} class={link}>privacy</a>
 </footer>

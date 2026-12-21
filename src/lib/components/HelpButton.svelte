@@ -5,7 +5,14 @@
    * "corner": a round button fixed at the bottom left (wide screens).
    * "header": sits in the page header, so on a phone it never covers controls.
    */
-  let { placement }: { placement: "corner" | "header" } = $props();
+  let {
+    placement,
+    hidden = false,
+  }: {
+    placement: "corner" | "header";
+    /** Faded out, for Hide controls. */
+    hidden?: boolean;
+  } = $props();
 
   let dialog: HTMLDialogElement;
   const titleId = $props.id();
@@ -27,6 +34,8 @@
     placement === "corner"
       ? "fixed bottom-4 left-4 z-30 hidden border border-rule bg-panel shadow-sm lg:grid"
       : "-my-1 ml-auto grid lg:hidden",
+    "chrome-fade",
+    hidden && "chrome-off",
   ]}
   aria-label="Help"
   aria-haspopup="dialog"

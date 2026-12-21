@@ -148,6 +148,111 @@ test("Hide controls leaves only the drawing, and Escape brings them back", async
   ).toBeVisible();
 });
 
+test("Hide controls keeps the drawing's size and slides it to the middle", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const canvas = page.locator("canvas");
+  const bulb = page.getByRole("button", { name: /^Light:/ });
+  const toolbar = page.getByRole("toolbar", { name: "Drawing tools" });
+  const hideButton = page.getByRole("button", {
+    name: /^(Hide|Show) controls$/,
+  });
+
+  /**
+   * The box around the drawing's dark pixels (the form and its Cast
+   * shadow), in CSS pixels on the canvas, below where the Value scale sits.
+   * The bulb, toolbar and buttons are painted over as paper.
+   */
+  const drawingBox = async () => {
+    await page.waitForTimeout(600);
+    const png = await canvas.screenshot({
+      mask: [
+        bulb,
+        toolbar,
+        hideButton,
+        page.getByRole("button", { name: "Help" }),
+      ],
+      maskColor: "#f4f1ea",
+    });
+    return page.evaluate(async (data) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${data}`;
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, c.width, c.height).data;
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (let y = 110; y < c.height; y++)
+        for (let x = 0; x < c.width; x++) {
+          const i = (y * c.width + x) * 4;
+          if (0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2] < 150) {
+            xs.push(x);
+            ys.push(y);
+          }
+        }
+      xs.sort((a, b) => a - b);
+      ys.sort((a, b) => a - b);
+      // Ignore a stray speck or two of paper grain.
+      const at = (a: number[], q: number) => a[Math.floor(q * (a.length - 1))];
+      const box = {
+        x0: at(xs, 0.001),
+        x1: at(xs, 0.999),
+        y0: at(ys, 0.001),
+        y1: at(ys, 0.999),
+      };
+      return {
+        width: box.x1 - box.x0,
+        height: box.y1 - box.y0,
+        cx: (box.x0 + box.x1) / 2,
+        cy: (box.y0 + box.y1) / 2,
+        canvas: { width: c.width, height: c.height },
+      };
+    }, png.toString("base64"));
+  };
+
+  const check = async () => {
+    const before = await drawingBox();
+    await page.getByRole("button", { name: "Hide controls" }).click();
+    const after = await drawingBox();
+    // The same size on screen: the camera and its zoom are kept.
+    expect(Math.abs(after.width / before.width - 1)).toBeLessThan(0.02);
+    expect(Math.abs(after.height / before.height - 1)).toBeLessThan(0.02);
+    // In the middle of the bigger canvas.
+    expect(after.canvas.width).toBeGreaterThan(before.canvas.width + 200);
+    expect(Math.abs(after.cx - after.canvas.width / 2)).toBeLessThan(
+      after.canvas.width * 0.02,
+    );
+    expect(Math.abs(after.cy - after.canvas.height / 2)).toBeLessThan(
+      after.canvas.height * 0.03,
+    );
+    // Showing the controls puts it back exactly where it was.
+    await page.getByRole("button", { name: "Show controls" }).click();
+    const back = await drawingBox();
+    expect(Math.abs(back.cx - before.cx)).toBeLessThan(2);
+    expect(Math.abs(back.cy - before.cy)).toBeLessThan(2);
+    expect(Math.abs(back.width - before.width)).toBeLessThan(2);
+  };
+
+  await check();
+
+  // With the view turned first, the turned view is what's kept.
+  await toolbar.getByRole("checkbox", { name: "Rotate view" }).check();
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 160, box.y + box.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await page.mouse.move(box.x + 5, box.y + box.height / 2);
+  await check();
+});
+
 test("a Light path shows exactly while a Light slider is in use", async ({
   page,
 }) => {

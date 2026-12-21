@@ -18,9 +18,7 @@ import type { LightPaths } from "$lib/state/ui.svelte";
 import {
   CAMERA_FOV,
   FRAME_DISTANCE,
-  frameForm,
   frameView,
-  type Framing,
   PATH_OVERSHOOT,
 } from "$lib/ui/framing";
 import { buildForm, CONE_TWIST, edgeLines, type FormMesh } from "./geometry";
@@ -72,6 +70,11 @@ export interface Panel {
   view: Rect;
   /** Where the Value scale is drawn, if anywhere. */
   scale: Rect | null;
+  /**
+   * How far the drawing may spread past its view (the paper around it),
+   * when the view has been slid away from where it was laid out.
+   */
+  cell?: Rect;
 }
 
 interface FormParts {
@@ -120,6 +123,7 @@ export class Stage {
   private current: FormParts | null = null;
   private controls: OrbitControls | null = null;
   private onCameraChange: () => void;
+  private scaleUniforms!: { uChrome: { value: number } };
   private lastSettings: Settings | null = null;
   private lastPanels: Panel[] = [];
   private paths = new THREE.Group();
@@ -177,6 +181,7 @@ export class Stage {
       uniforms: {
         ...this.shared,
         uSwatch: { value: 0 },
+        uChrome: { value: 1 },
         uContactSize: { value: 1 },
         uForm: { value: 0 },
         uFormSize: { value: new THREE.Vector4() },
@@ -244,7 +249,9 @@ export class Stage {
     // clone() copies uniform values; keep the shared ones live.
     Object.assign(swatchMaterial.uniforms, this.shared, {
       uSwatch: { value: 1 },
+      uChrome: { value: 1 },
     });
+    this.scaleUniforms = swatchMaterial.uniforms as typeof this.scaleUniforms;
     this.scaleScene.add(swatch);
 
     this.pathScene.add(this.paths);
@@ -258,31 +265,13 @@ export class Stage {
    * enough that the Light's whole dome (its paths and bulb) fits.
    */
   private frame(view: Rect) {
-    const s = this.lastSettings;
-    const f =
-      this.bare && s
-        ? this.formFraming(view, s)
-        : frameView(view, s?.light.distance ?? 6);
+    const f = frameView(view, this.lastSettings?.light.distance ?? 6);
     this.target.set(...f.target);
     if (this.controls) return;
     this.camera.position.set(...f.position);
     this.camera.lookAt(this.target);
     this.camera.updateMatrixWorld();
   }
-
-  /** Hide controls' framing, kept until the view, form or Light changes. */
-  private formFraming(view: Rect, s: Settings): Framing {
-    const key = `${view.width}x${view.height}:${s.form}:${s.light.around}:${s.light.height}:${s.light.distance}`;
-    if (key !== this.formFramingKey) {
-      this.formFramingKey = key;
-      this.formFramingCache = frameForm(view, s.form, s.light);
-    }
-    return this.formFramingCache!;
-  }
-  private formFramingKey = "";
-  private formFramingCache: Framing | null = null;
-  /** Hide controls: framed on the form and its Cast shadow, not the Light. */
-  private bare = false;
 
   private formParts(form: Form): FormParts {
     const cached = this.parts.get(form);
@@ -406,6 +395,12 @@ export class Stage {
     return [r.x, h - r.y - r.height, r.width, r.height];
   }
 
+  /**
+   * How visible the controls drawn on the canvas are (the Light paths and
+   * the Value scale), from 0 to 1, as they fade for Hide controls.
+   */
+  private chrome = 1;
+
   private aim(view: Rect) {
     this.frame(view);
     this.camera.aspect = view.width / Math.max(1, view.height);
@@ -416,12 +411,12 @@ export class Stage {
     settings: Settings,
     panels: Panel[],
     paths: LightPaths = NO_PATHS,
-    bare = false,
+    chrome = 1,
   ) {
     this.lastSettings = settings;
     this.lastPanels = panels;
     this.shownPaths = paths;
-    this.bare = bare;
+    this.chrome = chrome;
     this.redraw();
     // A farther Light or a resized view moves the camera, so what's laid
     // out over the drawing (the bulb, the labels) must be placed again.
@@ -429,9 +424,7 @@ export class Stage {
     const l = settings.light;
     const key = !view
       ? ""
-      : bare
-        ? `bare:${view.width}x${view.height}:${settings.form}:${l.around}:${l.height}:${l.distance}`
-        : `${Math.max(FRAME_DISTANCE, l.distance)}:${view.width}x${view.height}`;
+      : `${Math.max(FRAME_DISTANCE, l.distance)}:${view.width}x${view.height}`;
     if (key !== this.framingKey) {
       this.framingKey = key;
       this.onCameraChange();
@@ -632,19 +625,42 @@ export class Stage {
     r.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
     r.render(this.paperScene, this.camera);
     r.setScissorTest(true);
+    for (const m of [
+      this.pathMaterial,
+      this.hiddenPathMaterial,
+      this.arrowMaterial,
+    ]) {
+      m.transparent = this.chrome < 1;
+      m.opacity = this.chrome;
+    }
+    this.scaleUniforms.uChrome.value = this.chrome;
     for (const panel of this.lastPanels) {
       this.shared.uTechnique.value = TECHNIQUE_INDEX[panel.technique];
-      const [x, y, w, h] = this.glRect(panel.view);
+      const { view } = panel;
+      // The drawing fills its cell: the camera is framed on the view, and
+      // its frustum widened out to the cell's edges.
+      const area = panel.cell ?? view;
+      const [x, y, w, h] = this.glRect(area);
       r.setViewport(x, y, w, h);
       r.setScissor(x, y, w, h);
-      this.aim(panel.view);
+      this.aim(view);
+      if (area !== view)
+        this.camera.setViewOffset(
+          view.width,
+          view.height,
+          area.x - view.x,
+          area.y - view.y,
+          area.width,
+          area.height,
+        );
       this.outlineMaterial.uniforms.uResolution.value.set(w * dpr, h * dpr);
       this.edgeMaterial.uniforms.uResolution.value.set(w * dpr, h * dpr);
       this.edgeMaterial.uniforms.uViewOffset.value.set(x * dpr, y * dpr);
       r.render(this.scene, this.camera);
-      if (this.paths.children.length) this.drawPaths(panel);
+      this.camera.clearViewOffset();
+      if (this.paths.children.length && this.chrome > 0) this.drawPaths(panel);
 
-      if (panel.scale) {
+      if (panel.scale && this.chrome > 0) {
         const [sx, sy, sw, sh] = this.glRect(panel.scale);
         r.setViewport(sx, sy, sw, sh);
         r.setScissor(sx, sy, sw, sh);
@@ -659,7 +675,7 @@ export class Stage {
    * drawing is: the camera's frustum is widened past the view to the cell's
    * edges, so its depth still matches and a path passes behind the form.
    */
-  private drawPaths(panel: Panel & { cell?: Rect }) {
+  private drawPaths(panel: Panel) {
     const r = this.renderer;
     const canvas = r.domElement;
     const width = canvas.clientWidth;

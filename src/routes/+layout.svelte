@@ -7,6 +7,4 @@
 </script>
 
 {@render children()}
-{#if !view.controlsHidden}
-  <HelpButton placement="corner" />
-{/if}
+<HelpButton placement="corner" hidden={view.controlsHidden} />
